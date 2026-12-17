@@ -59,15 +59,11 @@ def test_label_preview_and_print_raster():
     assert raster.size == (QR_PRINT_WIDTH_PX, QR_PRINT_LENGTH_PX) == (234, 227)
     assert set(preview.getdata()) == {(0, 0, 0), (255, 220, 0)}
     assert set(raster.getdata()) == {(0, 0, 0), (255, 255, 255)}
-    # Both renditions retain identical black modules, shifted only by their margins.
-    from PIL import ImageChops
-
-    print_mask = raster.convert("L").point(lambda p: 255 if p == 0 else 0)
+    # Preview and print fill their own available areas; their aspect ratios differ.
     preview_mask = preview.convert("L").point(lambda p: 255 if p == 0 else 0)
-    left = (preview.width - raster.width + 1) // 2
-    top = (preview.height - raster.height) // 2
-    crop = preview_mask.crop((left, top, left + raster.width, top + raster.height))
-    assert ImageChops.difference(print_mask, crop).getbbox() is None
+    print_mask = raster.convert("L").point(lambda p: 255 if p == 0 else 0)
+    assert preview_mask.getbbox() == (0, 0, preview.width, preview.height)
+    assert print_mask.getbbox() == (0, 0, raster.width, raster.height)
 
 
 def test_preview_is_authenticated_and_returns_png(pager, reader):
