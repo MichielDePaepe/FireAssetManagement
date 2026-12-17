@@ -64,32 +64,26 @@ def print_test_label(printer: Printer, tape_width_mm: int) -> None:
 
 
 def render_qr_label(data: str, *, preview: bool = False) -> Image.Image:
-    """Render the same sharp QR modules for preview and printing."""
+    """Render the QR matrix across the full label, with no added margin."""
     if not data:
         raise ValueError("Geen FirePlan-QR-code beschikbaar.")
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=4)
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=0)
     qr.add_data(data)
     qr.make(fit=True)
     matrix = qr.get_matrix()
-    scale = min(QR_PRINT_WIDTH_PX, QR_PRINT_LENGTH_PX) // len(matrix)
-    if not scale:
-        raise ValueError("De QR-code is te groot voor dit label.")
     background = (255, 220, 0) if preview else (255, 255, 255)
     size = (QR_LABEL_SIZE_PX, QR_LABEL_SIZE_PX) if preview else (
         QR_PRINT_WIDTH_PX, QR_PRINT_LENGTH_PX
     )
     image = Image.new("RGB", size, background)
     draw = ImageDraw.Draw(image)
-    offset_x = (size[0] - len(matrix) * scale) // 2
-    offset_y = (size[1] - len(matrix) * scale) // 2
-    for y, row in enumerate(matrix):
-        for x, dark in enumerate(row):
-            if dark:
-                left, top = offset_x + x * scale, offset_y + y * scale
-                draw.rectangle((left, top, left + scale - 1, top + scale - 1), fill="black")
+    for y in range(size[1]):
+        source_y = y * len(matrix) // size[1]
+        for x in range(size[0]):
+            if matrix[source_y][x * len(matrix) // size[0]]:
+                draw.point((x, y), fill="black")
     image.info["dpi"] = (DPI, DPI)
     return image
-
 
 def print_qr_label(printer: Printer, data: str) -> None:
     image = render_qr_label(data)
