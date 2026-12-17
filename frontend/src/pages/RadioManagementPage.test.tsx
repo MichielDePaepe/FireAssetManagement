@@ -54,6 +54,10 @@ const sampleRadio = {
     },
   ],
 };
+// The browser formats inventory timestamps in its local time zone (UTC on CI).
+function inventoryDateLabel(value: string): string {
+  return new Intl.DateTimeFormat("nl-BE", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+}
 const inventoryHistoryPage: FireplanRadioInventoryPage = {
   count: 12,
   page: 1,
@@ -130,15 +134,15 @@ describe("RadioManagementPage", () => {
 
     expect(await screen.findByRole("heading", { name: "FirePlan-inventarissen" })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "Radio actief" })).toHaveTextContent("Actief");
-    expect(await screen.findByRole("link", { name: "20 nov 2026, 10:00" })).toHaveAttribute("href", "/fireplan/inventories/inventory-2026-11-20");
+    expect(await screen.findByRole("link", { name: inventoryDateLabel("2026-11-20T09:00:00Z") })).toHaveAttribute("href", "/fireplan/inventories/inventory-2026-11-20");
     expect(screen.getByText("AMB-701 · V-701 · Ploeg 701")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "19 nov 2026, 10:00" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: inventoryDateLabel("2026-11-19T09:00:00Z") })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Toon oudere inventarissen (11)" }));
-    expect(screen.getByRole("link", { name: "19 nov 2026, 10:00" })).toHaveAttribute("href", "/fireplan/inventories/inventory-2026-11-19");
+    expect(screen.getByRole("link", { name: inventoryDateLabel("2026-11-19T09:00:00Z") })).toHaveAttribute("href", "/fireplan/inventories/inventory-2026-11-19");
     await user.click(screen.getByRole("button", { name: "Volgende pagina" }));
-    expect(await screen.findByRole("link", { name: "10 nov 2026, 10:00" })).toHaveAttribute("href", "/fireplan/inventories/inventory-2026-11-10");
-    expect(screen.getByRole("link", { name: "20 nov 2026, 10:00" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: inventoryDateLabel("2026-11-10T09:00:00Z") })).toHaveAttribute("href", "/fireplan/inventories/inventory-2026-11-10");
+    expect(screen.getByRole("link", { name: inventoryDateLabel("2026-11-20T09:00:00Z") })).toBeInTheDocument();
   });
 
   it("shows radio subscription status at a glance", async () => {

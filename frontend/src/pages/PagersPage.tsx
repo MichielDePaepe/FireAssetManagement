@@ -483,7 +483,7 @@ export function PagersPage() {
                     {sortedPagers.length === 0 && <tr><td colSpan={3} className="px-4 py-8 text-center text-muted-foreground">Geen pagers gevonden voor deze zoekopdracht.</td></tr>}
                     {sortedPagers.map((pager) => (
                       <tr key={pager.id} className="hover:bg-muted/30">
-                        <td className="px-4 py-3 font-medium">{pager.serial_number}</td>
+                        <td className="px-4 py-3 font-medium"><Link className="hover:underline" aria-label={`Details pager ${pager.serial_number}`} to={`/pagers/${pager.id}`}>{pager.serial_number}</Link></td>
                         <td className="px-4 py-3">{pager.type.name}</td>
                         <td className="px-4 py-3 text-right">
                           <div className="inline-flex gap-1">

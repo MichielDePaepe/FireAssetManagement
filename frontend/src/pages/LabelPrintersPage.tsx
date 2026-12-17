@@ -3,6 +3,7 @@ import { Pencil, Plus, Printer, RefreshCw, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ModalDialog } from "@/components/ModalDialog";
 import { Input } from "@/components/ui/input";
 import { api, type LabelPrinter, type LabelPrinterValues } from "@/lib/api";
 
@@ -10,17 +11,17 @@ interface PrinterFormState {
   name: string;
   ip_address: string;
   port: string;
-  tape_width_mm: string;
 }
 
 const emptyForm: PrinterFormState = {
   name: "",
   ip_address: "",
   port: "9100",
-  tape_width_mm: "12",
 };
 
-const tapeWidths = [6, 12, 18, 24, 36];
+const tapeWidths = [12, 18, 24, 36];
+const tapeColors: Record<number, string> = { 1: "wit", 3: "transparant", 4: "rood", 5: "blauw", 6: "geel", 7: "groen", 8: "zwart", 65: "fluogeel" };
+const textColors: Record<number, string> = { 1: "wit", 4: "rood", 5: "blauw", 8: "zwart", 10: "goud" };
 
 export function LabelPrintersPage() {
   const [printers, setPrinters] = useState<LabelPrinter[]>([]);
@@ -33,6 +34,11 @@ export function LabelPrintersPage() {
   const [editingPrinter, setEditingPrinter] = useState<LabelPrinter | null>(null);
   const [form, setForm] = useState<PrinterFormState>(emptyForm);
   const [formOpen, setFormOpen] = useState(false);
+  const [testPrinter, setTestPrinter] = useState<LabelPrinter | null>(null);
+  const [testWidth, setTestWidth] = useState("");
+  const [detecting, setDetecting] = useState(false);
+  const [detectionMessage, setDetectionMessage] = useState("");
+
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -61,7 +67,6 @@ export function LabelPrintersPage() {
       name: printer.name,
       ip_address: printer.ip_address,
       port: String(printer.port),
-      tape_width_mm: String(printer.tape_width_mm),
     });
     setFormError("");
     setFormOpen(true);
@@ -78,7 +83,6 @@ export function LabelPrintersPage() {
     const name = form.name.trim();
     const ip_address = form.ip_address.trim();
     const port = Number(form.port);
-    const tape_width_mm = Number(form.tape_width_mm);
     if (!name) {
       setFormError("Vul een printernaam in.");
       return;
@@ -91,10 +95,6 @@ export function LabelPrintersPage() {
       setFormError("Vul een TCP-poort tussen 1 en 65535 in.");
       return;
     }
-    if (!tapeWidths.includes(tape_width_mm)) {
-      setFormError("Kies een ondersteunde tapebreedte.");
-      return;
-    }
 
     const values: LabelPrinterValues = {
       name,
@@ -102,7 +102,6 @@ export function LabelPrintersPage() {
       model: "PT-P900W",
       ip_address,
       port,
-      tape_width_mm,
     };
     setSaving(true);
     setFormError("");
@@ -148,11 +147,41 @@ export function LabelPrintersPage() {
     }
   };
 
+  const openTest = (printer: LabelPrinter) => {
+    setTestPrinter(printer);
+    setTestWidth("");
+    setDetectionMessage("");
+  };
+
+  const detectTape = async () => {
+    if (!testPrinter || detecting) return;
+    setDetecting(true);
+    setDetectionMessage("");
+    try {
+      const result = await api.detectPrinterTape(testPrinter.id);
+      if (result.tape_width_mm && tapeWidths.includes(result.tape_width_mm)) {
+        setTestWidth(String(result.tape_width_mm));
+        const tapeColor = tapeColors[result.tape_color_id];
+        const textColor = textColors[result.text_color_id];
+        const colors = tapeColor && textColor ? ` · ${textColor} op ${tapeColor}` : "";
+        setDetectionMessage(`Gedetecteerd: ${result.tape_width_mm} mm${colors}.`);
+      } else {
+        setTestWidth("");
+        setDetectionMessage(result.tape_width_mm ? `Gedetecteerd: ${result.tape_width_mm} mm; niet ondersteund door de huidige driver.` : "Geen tape gedetecteerd.");
+      }
+    } catch (reason) {
+      setDetectionMessage(reason instanceof Error ? reason.message : "Detectie niet gelukt. Kies handmatig.");
+    } finally {
+      setDetecting(false);
+    }
+  };
+
   const printTestLabel = async (printer: LabelPrinter) => {
-    if (printingPrinterId !== null) return;
+    if (printingPrinterId !== null || !tapeWidths.includes(Number(testWidth))) return;
+    setTestPrinter(null);
     setPrintingPrinterId(printer.id);
     try {
-      const result = await api.printTestLabel(printer.id);
+      const result = await api.printTestLabel(printer.id, Number(testWidth));
       if (result.status === "sent") toast.success(result.detail);
       else toast.error(result.detail);
     } catch (reason) {
@@ -169,7 +198,7 @@ export function LabelPrintersPage() {
           <p className="text-sm font-medium text-primary">Beheer</p>
           <h1 className="mt-2 text-3xl font-semibold tracking-tight">Labelprinters</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Beheer Brother PT-P900W-printers en hun netwerk- en tape-instellingen.
+            Beheer Brother PT-P900W-printers en hun netwerkinstellingen.
           </p>
           <p role="note" className="mt-2 max-w-3xl text-sm text-muted-foreground">
             De verbindingstest controleert alleen de TCP-poort. Een verzonden testlabel bevestigt niet dat er fysiek een label is afgedrukt.
@@ -189,13 +218,33 @@ export function LabelPrintersPage() {
         </div>
       </div>
 
+      {testPrinter && <ModalDialog title={`Testlabel · ${testPrinter.name}`} onClose={() => { if (!detecting) setTestPrinter(null); }}>
+        <div className="space-y-4">
+          <label className="block space-y-2 text-sm font-medium" htmlFor="test-width">Tapebreedte
+            <select id="test-width" value={testWidth} onChange={(event) => setTestWidth(event.target.value)} disabled={detecting} className="flex h-10 w-full border bg-background px-3 text-sm">
+              <option value="">Kies de geplaatste tape</option>
+              {tapeWidths.map((width) => <option key={width} value={width}>{width} mm</option>)}
+            </select>
+          </label>
+          <div className="space-y-1">
+            <Button type="button" variant="outline" onClick={() => void detectTape()} disabled={detecting}>{detecting ? "Detecteren…" : "Tape detecteren"}</Button>
+            <p className="text-xs text-muted-foreground">Alleen detecteren wanneer de printer niet afdrukt.</p>
+            {detectionMessage && <p role="status" className="text-sm">{detectionMessage}</p>}
+          </div>
+          <div className="flex gap-2">
+            <Button type="button" disabled={!testWidth || detecting} onClick={() => void printTestLabel(testPrinter)}>Testlabel afdrukken</Button>
+            <Button type="button" variant="outline" disabled={detecting} onClick={() => setTestPrinter(null)}>Annuleren</Button>
+          </div>
+        </div>
+      </ModalDialog>}
+
       {formOpen && (
         <Card>
           <CardHeader>
             <div className="flex items-start justify-between gap-4">
               <div>
                 <CardTitle>{editingPrinter ? "Printer bewerken" : "Printer toevoegen"}</CardTitle>
-                <CardDescription>Stel het printeradres en de standaard tapebreedte in.</CardDescription>
+                <CardDescription>Stel het printeradres in.</CardDescription>
               </div>
               <Button
                 type="button"
@@ -251,19 +300,6 @@ export function LabelPrintersPage() {
                   onChange={(event) => setForm({ ...form, port: event.target.value })}
                 />
               </label>
-              <label className="space-y-2 text-sm font-medium" htmlFor="printer-tape-width">
-                Tapebreedte
-                <select
-                  id="printer-tape-width"
-                  value={form.tape_width_mm}
-                  onChange={(event) => setForm({ ...form, tape_width_mm: event.target.value })}
-                  className="flex h-10 w-full border border-input bg-background px-3 py-2 text-sm"
-                >
-                  {tapeWidths.map((width) => (
-                    <option key={width} value={width}>{width} mm</option>
-                  ))}
-                </select>
-              </label>
               {formError && (
                 <p role="alert" className="text-sm text-red-700 sm:col-span-2">{formError}</p>
               )}
@@ -318,7 +354,6 @@ export function LabelPrintersPage() {
                     <th scope="col" className="py-3 pr-4 font-medium">Naam</th>
                     <th scope="col" className="py-3 pr-4 font-medium">Model</th>
                     <th scope="col" className="py-3 pr-4 font-medium">Netwerkadres</th>
-                    <th scope="col" className="py-3 pr-4 font-medium">Tapebreedte</th>
                     <th scope="col" className="py-3 text-right font-medium">Acties</th>
                   </tr>
                 </thead>
@@ -328,7 +363,6 @@ export function LabelPrintersPage() {
                       <td className="py-3 pr-4 font-medium">{printer.name}</td>
                       <td className="py-3 pr-4">{printer.manufacturer} {printer.model}</td>
                       <td className="py-3 pr-4">{printer.ip_address}:{printer.port}</td>
-                      <td className="py-3 pr-4">{printer.tape_width_mm} mm</td>
                       <td className="py-3 text-right">
                         <div className="inline-flex gap-1">
                           <Button
@@ -346,7 +380,7 @@ export function LabelPrintersPage() {
                             size="sm"
                             aria-label={printingPrinterId === printer.id ? "Testlabel verzenden…" : `Testlabel printen voor ${printer.name}`}
                             disabled={printingPrinterId !== null}
-                            onClick={() => void printTestLabel(printer)}
+                            onClick={() => openTest(printer)}
                           >
                             <Printer className={`h-4 w-4 ${printingPrinterId === printer.id ? "animate-pulse" : ""}`} />
                             {printingPrinterId === printer.id ? "Verzenden…" : "Testlabel printen"}

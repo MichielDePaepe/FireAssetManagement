@@ -13,6 +13,7 @@ const LoginPage = lazy(() => import("@/pages/LoginPage").then((module) => ({ def
 const TaskDetailPage = lazy(() => import("@/pages/TaskDetailPage").then((module) => ({ default: module.TaskDetailPage })));
 const TasksPage = lazy(() => import("@/pages/TasksPage").then((module) => ({ default: module.TasksPage })));
 const PagersPage = lazy(() => import("@/pages/PagersPage").then((module) => ({ default: module.PagersPage })));
+const PagerDetailPage = lazy(() => import("@/pages/PagerDetailPage").then((module) => ({ default: module.PagerDetailPage })));
 const RadioManagementPage = lazy(() => import("@/pages/RadioManagementPage").then((module) => ({ default: module.RadioManagementPage })));
 const RadioDetailPage = lazy(() => import("@/pages/RadioDetailPage").then((module) => ({ default: module.RadioDetailPage })));
 const RadioAdminPage = lazy(() => import("@/pages/RadioAdminPage").then((module) => ({ default: module.RadioAdminPage })));
@@ -48,6 +49,7 @@ function App() {
       <Route path="posts/:postId" element={<PostDashboardPage />} />
       <Route path="tasks" element={<TasksPage />} />
       <Route path="pagers" element={<PagersPage />} />
+      <Route path="pagers/:pagerId" element={<PagerDetailPage />} />
       <Route path="radios" element={<RadioManagementPage />} />
       <Route path="radios/:radioId" element={<RadioDetailPage />} />
       <Route path="tasks/:taskId" element={<TaskDetailPage />} />

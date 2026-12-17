@@ -40,7 +40,6 @@ def test_staff_can_create_printer(staff_client):
             "model": "PT-P900W",
             "ip_address": "192.0.2.25",
             "port": 9100,
-            "tape_width_mm": 12,
         },
         content_type="application/json",
     )
@@ -48,6 +47,7 @@ def test_staff_can_create_printer(staff_client):
     assert response.status_code == 201
     assert response.json()["name"] == "Magazijn"
     assert response.json()["model"] == "PT-P900W"
+    assert "tape_width_mm" not in response.json()
 
 
 def test_staff_can_list_update_and_delete_printer(staff_client):
@@ -67,7 +67,7 @@ def test_staff_can_list_update_and_delete_printer(staff_client):
     retrieved = staff_client.get(reverse("printer-detail", args=[printer_id]))
     updated = staff_client.patch(
         reverse("printer-detail", args=[printer_id]),
-        data={"name": "Werkplaats Noord", "tape_width_mm": 36},
+        data={"name": "Werkplaats Noord"},
         content_type="application/json",
     )
     deleted = staff_client.delete(reverse("printer-detail", args=[printer_id]))
@@ -89,7 +89,6 @@ def test_staff_can_list_update_and_delete_printer(staff_client):
         {"ip_address": "not-an-ip"},
         {"port": 0},
         {"port": 65536},
-        {"tape_width_mm": 9},
     ],
 )
 def test_invalid_printer_values_are_rejected(staff_client, overrides):
@@ -99,7 +98,6 @@ def test_invalid_printer_values_are_rejected(staff_client, overrides):
         "model": "PT-P900W",
         "ip_address": "192.0.2.27",
         "port": 9100,
-        "tape_width_mm": 12,
     }
     values.update(overrides)
 
@@ -126,7 +124,6 @@ def configured_printer(db):
         model="PT-P900W",
         ip_address="192.0.2.25",
         port=9111,
-        tape_width_mm=12,
     )
 
 
@@ -180,7 +177,8 @@ def test_staff_can_send_test_label_using_saved_printer(
 ):
     with patch("printers.views.send_test_label") as print_label:
         response = staff_client.post(
-            reverse("printer-print-test-label", args=[configured_printer.pk])
+            reverse("printer-print-test-label", args=[configured_printer.pk]),
+            data={"tape_width_mm": 18},
         )
 
     assert response.status_code == 200
@@ -190,6 +188,7 @@ def test_staff_can_send_test_label_using_saved_printer(
     }
     print_label.assert_called_once()
     assert print_label.call_args.args[0].pk == configured_printer.pk
+    assert print_label.call_args.args[1] == 18
 
 
 def test_test_label_driver_failure_is_reported_as_failure(
@@ -200,7 +199,8 @@ def test_test_label_driver_failure_is_reported_as_failure(
         side_effect=OSError("sensitive low-level detail"),
     ):
         response = staff_client.post(
-            reverse("printer-print-test-label", args=[configured_printer.pk])
+            reverse("printer-print-test-label", args=[configured_printer.pk]),
+            data={"tape_width_mm": 18},
         )
 
     assert response.status_code == 502
@@ -210,7 +210,24 @@ def test_test_label_driver_failure_is_reported_as_failure(
 
 def test_test_label_action_requires_staff_access(client, configured_printer):
     response = client.post(
-        reverse("printer-print-test-label", args=[configured_printer.pk])
+        reverse("printer-print-test-label", args=[configured_printer.pk]),
+            data={"tape_width_mm": 18},
     )
 
     assert response.status_code == 403
+
+
+def test_test_label_requires_width(staff_client, configured_printer):
+    url = reverse("printer-print-test-label", args=[configured_printer.pk])
+    with patch("printers.views.send_test_label") as send:
+        assert staff_client.post(url).status_code == 400
+        assert staff_client.post(url, {"tape_width_mm": 9}).status_code == 400
+        send.assert_not_called()
+
+
+def test_detect_tape_status(staff_client, configured_printer):
+    url = reverse("printer-detect-tape", args=[configured_printer.pk])
+    with patch("printers.views.read_tape_status", return_value={"tape_width_mm": 18}):
+        assert staff_client.post(url).json() == {"tape_width_mm": 18}
+    with patch("printers.views.read_tape_status", side_effect=TimeoutError):
+        assert staff_client.post(url).status_code == 502

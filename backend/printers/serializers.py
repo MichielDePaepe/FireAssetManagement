@@ -15,7 +15,6 @@ class PrinterSerializer(serializers.ModelSerializer):
             "model",
             "ip_address",
             "port",
-            "tape_width_mm",
             "created_at",
             "updated_at",
         ]
@@ -47,3 +46,8 @@ class PrinterSerializer(serializers.ModelSerializer):
                 {"model": "Momenteel wordt alleen Brother PT-P900W ondersteund."}
             )
         return attrs
+
+
+class TestLabelSerializer(serializers.Serializer):
+    # The pinned PT-P900W driver only defines these P-touch media IDs.
+    tape_width_mm = serializers.ChoiceField(choices=[12, 18, 24, 36])

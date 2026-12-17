@@ -65,6 +65,7 @@ describe("PagersPage", () => {
     renderPage();
     expect(await screen.findByText("SN-123")).toBeInTheDocument();
     expect(screen.getByText("Swissphone s.QUAD X35")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Details pager SN-123" })).toHaveAttribute("href", "/pagers/10");
   });
 
   it("creates a pager from the add form", async () => {

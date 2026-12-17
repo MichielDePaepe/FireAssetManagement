@@ -1,5 +1,8 @@
+import socket
+import time
 from datetime import datetime
 
+import qrcode
 from brother_label import BrotherLabel
 from django.utils import timezone
 from PIL import Image, ImageDraw, ImageFont
@@ -8,6 +11,13 @@ from .models import Printer
 
 DPI = 360
 MILLIMETERS_PER_INCH = 25.4
+QR_TAPE_WIDTH_MM = 18
+QR_LABEL_SIZE_PX = round(QR_TAPE_WIDTH_MM * DPI / MILLIMETERS_PER_INCH)
+# brother-label 2.0a8 PT-P900W "18" media: 234 printable dots and
+# 14 feed-margin dots at either end. Avoid the driver's automatic rescaling.
+QR_PRINT_WIDTH_PX = 234
+QR_FEED_MARGIN_PX = 14
+QR_PRINT_LENGTH_PX = QR_LABEL_SIZE_PX - 2 * QR_FEED_MARGIN_PX
 
 
 def _render_test_label(name: str, printed_at: datetime, tape_width_mm: int) -> Image.Image:
@@ -40,14 +50,74 @@ def _test_label_lines(name: str, printed_at: datetime) -> list[str]:
     return [name, printed_at.strftime("%Y-%m-%d %H:%M")]
 
 
-def print_test_label(printer: Printer) -> None:
+def print_test_label(printer: Printer, tape_width_mm: int) -> None:
     printed_at = timezone.localtime()
     image = _render_test_label(
-        printer.name, printed_at, printer.tape_width_mm
+        printer.name, printed_at, tape_width_mm
     )
     driver = BrotherLabel(
         device=printer.model,
         target=f"tcp://{printer.ip_address}:{printer.port}",
         backend="network",
     )
-    driver.print(type=str(printer.tape_width_mm), images=[image])
+    driver.print(type=str(tape_width_mm), images=[image])
+
+
+def render_qr_label(data: str, *, preview: bool = False) -> Image.Image:
+    """Render the QR matrix across the full label, with no added margin."""
+    if not data:
+        raise ValueError("Geen FirePlan-QR-code beschikbaar.")
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=0)
+    qr.add_data(data)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    background = (255, 220, 0) if preview else (255, 255, 255)
+    size = (QR_LABEL_SIZE_PX, QR_LABEL_SIZE_PX) if preview else (
+        QR_PRINT_WIDTH_PX, QR_PRINT_LENGTH_PX
+    )
+    image = Image.new("RGB", size, background)
+    draw = ImageDraw.Draw(image)
+    for y in range(size[1]):
+        source_y = y * len(matrix) // size[1]
+        for x in range(size[0]):
+            if matrix[source_y][x * len(matrix) // size[0]]:
+                draw.point((x, y), fill="black")
+    image.info["dpi"] = (DPI, DPI)
+    return image
+
+def print_qr_label(printer: Printer, data: str) -> None:
+    image = render_qr_label(data)
+    driver = BrotherLabel(
+        device=printer.model,
+        target=f"tcp://{printer.ip_address}:{printer.port}",
+        backend="network",
+    )
+    driver.print(type=str(QR_TAPE_WIDTH_MM), images=[image])
+
+
+def read_tape_status(printer: Printer) -> dict:
+    """Request a status frame without resetting the printer or sending a print job.
+
+    Use only on an idle printer. The raw network interface may not return a reply.
+    """
+    deadline = time.monotonic() + 2
+    with socket.create_connection((printer.ip_address, printer.port), timeout=2) as connection:
+        connection.sendall(b"\x1b\x69\x53")
+        frame = bytearray()
+        while len(frame) < 32:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Geen statusantwoord")
+            connection.settimeout(remaining)
+            chunk = connection.recv(32 - len(frame))
+            if not chunk:
+                raise OSError("Onvolledig statusantwoord")
+            frame.extend(chunk)
+    if frame[:3] != b"\x80\x20\x42" or frame[18] != 0:
+        raise ValueError("Ongeldig statusantwoord")
+    return {
+        "tape_width_mm": frame[10] or None,
+        "media_type": frame[11],
+        "tape_color_id": frame[24],
+        "text_color_id": frame[25],
+    }
