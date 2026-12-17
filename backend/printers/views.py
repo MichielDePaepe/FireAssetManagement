@@ -7,8 +7,9 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
 from .models import Printer
-from .serializers import PrinterSerializer
+from .serializers import PrinterSerializer, TestLabelSerializer
 from .services import print_test_label as send_test_label
+from .services import read_tape_status
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +39,24 @@ class PrinterViewSet(viewsets.ModelViewSet):
             {"status": "reachable", "detail": "TCP-poort bereikbaar."}
         )
 
+    @action(detail=True, methods=["post"], url_path="detect-tape")
+    def detect_tape(self, request, pk=None):
+        printer = self.get_object()
+        try:
+            return Response(read_tape_status(printer))
+        except (OSError, ValueError):
+            return Response(
+                {"detail": "Tape niet automatisch gedetecteerd. Kies de breedte handmatig."},
+                status=502,
+            )
+
     @action(detail=True, methods=["post"], url_path="print-test-label")
     def print_test_label(self, request, pk=None):
         printer = self.get_object()
+        values = TestLabelSerializer(data=request.data)
+        values.is_valid(raise_exception=True)
         try:
-            send_test_label(printer)
+            send_test_label(printer, values.validated_data['tape_width_mm'])
         except Exception:
             logger.exception(
                 "Printer test label failed",

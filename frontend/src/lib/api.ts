@@ -350,6 +350,15 @@ export interface Pager {
   updated_at: string;
 }
 
+export interface PagerDetail extends Pager {
+  assignment?: {
+    vector: string;
+    vehicle: string | null;
+    post: string | null;
+    ric_codes: RicCode[];
+  } | null;
+}
+
 export interface RadioAsset {
   id: number;
   managed_object?: ManagedObjectIdentity;
@@ -466,7 +475,6 @@ export interface LabelPrinter {
   model: string;
   ip_address: string;
   port: number;
-  tape_width_mm: number;
   created_at: string;
   updated_at: string;
 }
@@ -477,7 +485,6 @@ export interface LabelPrinterValues {
   model: string;
   ip_address: string;
   port: number;
-  tape_width_mm: number;
 }
 
 export interface PrinterActionResult {
@@ -652,6 +659,13 @@ export const api = {
   getTask: (id: string) => request<TaskSnapshot>(`/tasks/${encodeURIComponent(id)}/`),
   taskEventsUrl: (id: string) => `${API_BASE}/tasks/${encodeURIComponent(id)}/events/`,
   listPagers: () => request<Pager[]>("/pagers/"),
+  getPager: (id: number) => request<PagerDetail>(`/pagers/${id}/`),
+  pagerQrLabelUrl: (id: number) => `${API_BASE}/pagers/${id}/qr-label/`,
+  printPagerQrLabel: (id: number, printerId: number) =>
+    request<PrinterActionResult>(`/pagers/${id}/print-qr-label/`, {
+      method: "POST",
+      body: JSON.stringify({ printer_id: printerId }),
+    }),
   listPagerTypes: () => request<PagerType[]>("/pager-types/"),
   createPager: (values: { serial_number: string; type_id: number }) =>
     request<Pager>("/pagers/", { method: "POST", body: JSON.stringify(values) }),
@@ -697,8 +711,10 @@ export const api = {
   deletePrinter: (id: number) => request<void>(`/printers/${id}/`, { method: "DELETE" }),
   checkPrinterConnection: (id: number) =>
     request<PrinterActionResult>(`/printers/${id}/check-connection/`, { method: "POST" }),
-  printTestLabel: (id: number) =>
-    request<PrinterActionResult>(`/printers/${id}/print-test-label/`, { method: "POST" }),
+  detectPrinterTape: (id: number) =>
+    request<{ tape_width_mm: number | null; media_type: number; tape_color_id: number; text_color_id: number }>(`/printers/${id}/detect-tape/`, { method: "POST" }),
+  printTestLabel: (id: number, tapeWidth: number) =>
+    request<PrinterActionResult>(`/printers/${id}/print-test-label/`, { method: "POST", body: JSON.stringify({ tape_width_mm: tapeWidth }) }),
   getFireplanCredentials: () => request<FireplanCredentials>("/fireplan/credentials/"),
   saveFireplanCredentials: (values: { login: string; password?: string }) =>
     request<FireplanCredentials>("/fireplan/credentials/", {

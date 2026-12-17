@@ -13,6 +13,7 @@ vi.mock("@/lib/api", () => ({
     deletePrinter: vi.fn(),
     checkPrinterConnection: vi.fn(),
     printTestLabel: vi.fn(),
+    detectPrinterTape: vi.fn(),
   },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -24,7 +25,6 @@ interface PrinterRecord {
   model: string;
   ip_address: string;
   port: number;
-  tape_width_mm: number;
   created_at: string;
   updated_at: string;
 }
@@ -35,7 +35,7 @@ const printerApi = api as typeof api & {
   updatePrinter: (id: number, values: Omit<PrinterRecord, "id" | "created_at" | "updated_at">) => Promise<PrinterRecord>;
   deletePrinter: (id: number) => Promise<void>;
   checkPrinterConnection: (id: number) => Promise<{ status: string; detail: string }>;
-  printTestLabel: (id: number) => Promise<{ status: string; detail: string }>;
+  printTestLabel: (id: number, width: number) => Promise<{ status: string; detail: string }>;
 };
 
 const samplePrinter: PrinterRecord = {
@@ -45,7 +45,6 @@ const samplePrinter: PrinterRecord = {
   model: "PT-P900W",
   ip_address: "192.0.2.25",
   port: 9100,
-  tape_width_mm: 12,
   created_at: "2026-11-14T08:00:00Z",
   updated_at: "2026-11-14T08:00:00Z",
 };
@@ -62,7 +61,7 @@ describe("LabelPrintersPage", () => {
     expect(await screen.findByText("Magazijn")).toBeInTheDocument();
     expect(screen.getByText("Brother PT-P900W")).toBeInTheDocument();
     expect(screen.getByText("192.0.2.25:9100")).toBeInTheDocument();
-    expect(screen.getByText("12 mm")).toBeInTheDocument();
+    expect(screen.queryByText("Tapebreedte")).not.toBeInTheDocument();
   });
 
   it("creates a printer with its model and default settings", async () => {
@@ -81,8 +80,7 @@ describe("LabelPrintersPage", () => {
       model: "PT-P900W",
       ip_address: "192.0.2.25",
       port: 9100,
-      tape_width_mm: 12,
-    }));
+        }));
     expect(toast.success).toHaveBeenCalledWith("Printer toegevoegd.");
   });
 
@@ -107,7 +105,7 @@ describe("LabelPrintersPage", () => {
     expect(screen.getByLabelText("Naam")).toHaveValue("Magazijn");
     await user.clear(screen.getByLabelText("Naam"));
     await user.type(screen.getByLabelText("Naam"), "Kazerne");
-    await user.selectOptions(screen.getByLabelText("Tapebreedte"), "36");
+    expect(screen.queryByLabelText("Tapebreedte")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Opslaan" }));
 
     await waitFor(() => expect(printerApi.updatePrinter).toHaveBeenCalledWith(1, {
@@ -116,7 +114,6 @@ describe("LabelPrintersPage", () => {
       model: "PT-P900W",
       ip_address: "192.0.2.25",
       port: 9100,
-      tape_width_mm: 36,
     }));
     expect(toast.success).toHaveBeenCalledWith("Printer bijgewerkt.");
   });
@@ -203,11 +200,25 @@ describe("LabelPrintersPage", () => {
     render(<LabelPrintersPage />);
 
     await user.click(await screen.findByRole("button", { name: "Testlabel printen voor Magazijn" }));
+    await user.selectOptions(screen.getByLabelText("Tapebreedte"), "18");
+    await user.click(screen.getByRole("button", { name: "Testlabel afdrukken" }));
 
-    await waitFor(() => expect(printerApi.printTestLabel).toHaveBeenCalledWith(1));
+    await waitFor(() => expect(printerApi.printTestLabel).toHaveBeenCalledWith(1, 18));
     expect(toast.success).toHaveBeenCalledWith(
       "Testlabel verzonden; fysieke afdruk niet bevestigd.",
     );
+  });
+
+  it("prefills detected tape and still requires confirmation", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.detectPrinterTape).mockResolvedValue({ tape_width_mm: 18, media_type: 1, tape_color_id: 6, text_color_id: 8 });
+    render(<LabelPrintersPage />);
+    await user.click(await screen.findByRole("button", { name: "Testlabel printen voor Magazijn" }));
+    expect(screen.getByRole("button", { name: "Testlabel afdrukken" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Tape detecteren" }));
+    await waitFor(() => expect(screen.getByLabelText("Tapebreedte")).toHaveValue("18"));
+    expect(screen.getByText("Gedetecteerd: 18 mm · zwart op geel.")).toBeVisible();
+    expect(api.printTestLabel).not.toHaveBeenCalled();
   });
 
   it("reports a printer driver error without a success notification", async () => {
@@ -216,6 +227,8 @@ describe("LabelPrintersPage", () => {
     render(<LabelPrintersPage />);
 
     await user.click(await screen.findByRole("button", { name: "Testlabel printen voor Magazijn" }));
+    await user.selectOptions(screen.getByLabelText("Tapebreedte"), "18");
+    await user.click(screen.getByRole("button", { name: "Testlabel afdrukken" }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Afdrukken mislukt."));
     expect(toast.success).not.toHaveBeenCalled();
@@ -240,6 +253,8 @@ describe("LabelPrintersPage", () => {
 
     const button = await screen.findByRole("button", { name: "Testlabel printen voor Magazijn" });
     await user.click(button);
+    await user.selectOptions(screen.getByLabelText("Tapebreedte"), "18");
+    await user.click(screen.getByRole("button", { name: "Testlabel afdrukken" }));
 
     expect(await screen.findByRole("button", { name: "Testlabel verzenden…" })).toBeDisabled();
     expect(printerApi.printTestLabel).toHaveBeenCalledTimes(1);

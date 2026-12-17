@@ -1,16 +1,22 @@
 import csv
 import io
+import logging
 
 from django.db import transaction
 from django.db.models import Q
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from citygis.models import Vector
 from fireplan.models import FireplanInventory
+from inventory.models import ManagedRelationship
+from printers.models import Printer
+from printers.services import DPI, print_qr_label, render_qr_label
 
 from .models import (
     Issi,
@@ -40,11 +46,88 @@ from .serializers import (
     TeiRangeSerializer,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class PagerViewSet(viewsets.ModelViewSet):
     queryset = Pager.objects.select_related("type").all()
     serializer_class = PagerSerializer
     permission_classes = [IsAuthenticated]
+
+    def retrieve(self, request, *args, **kwargs):
+        pager = self.get_object()
+        data = self.get_serializer(pager).data
+        # Inventory placement is staff-only, just like the inventory snapshot.
+        if request.user.is_staff:
+            assignment = ManagedRelationship.objects.filter(
+                source_id=pager.managed_object_id,
+                kind=ManagedRelationship.Kind.ASSIGNED_TO,
+                ended_at__isnull=True,
+            ).first()
+            vector = (
+                Vector.objects.select_related("vehicle", "service__location")
+                .filter(managed_object_id=assignment.target_id).first()
+                if assignment and assignment.target_id else None
+            )
+            data["assignment"] = None
+            if vector:
+                data["assignment"] = {
+                    "vector": vector.abbreviation or vector.name or vector.vector_code,
+                    "vehicle": vector.vehicle.alphacode if vector.vehicle_id else None,
+                    "post": vector.post.name if vector.post else None,
+                    "ric_codes": RicCodeSerializer(
+                        RicCode.objects.filter(
+                            vector_relationships__vector=vector,
+                            vector_relationships__ended_at__isnull=True,
+                        ), many=True,
+                    ).data,
+                }
+        return Response(data)
+
+    @action(detail=True, methods=["get"], url_path="qr-label")
+    def qr_label(self, request, pk=None):
+        pager = self.get_object()
+        if not pager.fireplan_qr_url:
+            return Response({"detail": "Geen FirePlan-QR-code beschikbaar."}, status=400)
+        image = render_qr_label(pager.fireplan_qr_url, preview=True)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG", dpi=(DPI, DPI))
+        response = HttpResponse(buffer.getvalue(), content_type="image/png")
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    @action(detail=True, methods=["post"], url_path="print-qr-label",
+            permission_classes=[IsAdminUser])
+    def print_qr_label(self, request, pk=None):
+        pager = self.get_object()
+        if not pager.fireplan_qr_url:
+            return Response({"detail": "Geen FirePlan-QR-code beschikbaar."}, status=400)
+        if "printer_id" in request.data:
+            printer_id = serializers.IntegerField(min_value=1).run_validation(
+                request.data["printer_id"]
+            )
+            printer = Printer.objects.filter(pk=printer_id).first()
+            if printer is None:
+                return Response({"detail": "De gekozen printer bestaat niet."}, status=400)
+        else:
+            printers = list(Printer.objects.all()[:2])
+            if not printers:
+                return Response({"detail": "Geen labelprinter geconfigureerd."}, status=400)
+            if len(printers) > 1:
+                return Response({"detail": "Kies een labelprinter."}, status=400)
+            printer = printers[0]
+        try:
+            print_qr_label(printer, pager.fireplan_qr_url)
+        except Exception:
+            logger.exception(
+                "Pager QR label failed",
+                extra={"pager_id": pager.pk, "printer_id": printer.pk},
+            )
+            return Response({"detail": "Afdrukken mislukt."}, status=502)
+        return Response({
+            "status": "sent",
+            "detail": "QR-label verzonden; fysieke afdruk niet bevestigd.",
+        })
 
 
 class IsStaffOrReadOnly(BasePermission):
